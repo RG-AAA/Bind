@@ -1,5 +1,6 @@
 ---
-bind_packages: [bind9, bind9utils, dnsutils]
+# Debian/Ubuntu layout: same for distro packages and ISC's PPA (Debian-based).
+bind_packages: [bind9, bind9-utils, bind9-dnsutils]
 bind_conf_template: named.conf.options.j2
 bind_conf_file: /etc/bind/named.conf.options
 bind_conf_owner: root
@@ -7,11 +8,15 @@ bind_conf_group: bind
 bind_user: bind
 bind_working_dir: /var/cache/bind
 bind_log_dir: /var/log/named
+bind_named_bin: named
+bind_checkconf_bin: named-checkconf
+bind_dig_bin: dig
 # rsyslog on Debian/Ubuntu drops privileges to syslog:adm
 log_read_group: adm
-# "named" is the unit on Debian 11+/Ubuntu 22.04+; older releases use "bind9".
+# "named" is the unit on Debian 11+/Ubuntu 22.04+ (and in ISC's packages).
 bind_service: >-
   {{ 'named'
      if (ansible_distribution == 'Debian' and ansible_distribution_major_version | int >= 11)
      or (ansible_distribution == 'Ubuntu' and ansible_distribution_major_version | int >= 22)
+     or bind_source == 'isc'
      else 'bind9' }}

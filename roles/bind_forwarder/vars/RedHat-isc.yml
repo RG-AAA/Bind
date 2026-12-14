@@ -1,0 +1,16 @@
+---
+# ISC's RHEL packages (COPR isc/bind-esv): a software collection under /opt.
+# Binaries carry an RPATH, so they run without "scl enable".
+bind_packages: [isc-bind, isc-bind-bind-utils]
+bind_conf_template: named.conf.j2
+bind_conf_file: /etc/opt/isc/scls/isc-bind/named.conf
+bind_conf_owner: root
+bind_conf_group: named
+bind_user: named
+bind_working_dir: /var/opt/isc/scls/isc-bind/named
+bind_log_dir: /var/log/named
+bind_named_bin: /opt/isc/isc-bind/root/usr/sbin/named
+bind_checkconf_bin: /opt/isc/isc-bind/root/usr/bin/named-checkconf
+bind_dig_bin: /opt/isc/isc-bind/root/usr/bin/dig
+log_read_group: root
+bind_service: isc-bind-named

@@ -2,6 +2,19 @@
 # Set by site.yml from the prompt; list of forwarder IPs.
 bind_forwarders: []
 
+# Where BIND comes from. Response logging needs dnstap, which Ubuntu's and
+# RHEL's own BIND packages are built without.
+#   auto   = ISC packages on Ubuntu and RHEL family, distro packages on Debian
+#   isc    = ISC's official BIND 9.20 ESV packages (built with dnstap)
+#   distro = the OS's own packages (must be built with dnstap)
+bind_package_source: auto
+bind_isc_ppa: ppa:isc/bind-esv
+bind_isc_copr_baseurl: "https://download.copr.fedorainfracloud.org/results/isc/bind-esv/epel-$releasever-$basearch/"
+bind_isc_copr_gpgkey: https://download.copr.fedorainfracloud.org/results/isc/bind-esv/pubkey.gpg
+# ISC's RHEL build needs jemalloc from EPEL. Set false if EPEL is already set up.
+bind_isc_manage_epel: true
+bind_epel_rpm_url: https://dl.fedoraproject.org/pub/epel/epel-release-latest-{{ ansible_facts['distribution_major_version'] }}.noarch.rpm
+
 # REQUIRED: client networks allowed to query/recurse through this server.
 # No default on purpose: set it in inventory/group_vars/dns_servers.yml, e.g.
 #   bind_allowed_clients: [localhost, 10.0.0.0/8, 192.168.0.0/16]

@@ -1,7 +1,7 @@
 ---
 - name: Resolve a test name through the forwarders
   ansible.builtin.command:
-    cmd: dig +short +time=3 +tries=2 @127.0.0.1 {{ bind_test_domain }} A
+    cmd: "{{ bind_dig_bin }} +short +time=3 +tries=2 @127.0.0.1 {{ bind_test_domain }} A"
   register: bind_dig
   changed_when: false
   retries: 3

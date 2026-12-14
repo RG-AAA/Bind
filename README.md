@@ -4,7 +4,26 @@ Ansible playbook that deploys **BIND** on Linux as a **forward-only** caching DN
 with **query + response logging** forwarded to Splunk. At run time it asks which DNS
 forwarders to configure.
 
-Supported: Debian / Ubuntu and RHEL / CentOS Stream / Rocky / Alma / Fedora.
+Supported: Debian 12+, Ubuntu 22.04/24.04 and RHEL / Rocky / Alma 9.
+
+### Which BIND packages are used
+
+Response logging needs BIND built with **dnstap**. Ubuntu's own `bind9` and RHEL's own
+`bind` packages are built without it, so by default (`bind_package_source: auto`):
+
+| OS | BIND source |
+|---|---|
+| Ubuntu 22.04 / 24.04 | ISC's official PPA `ppa:isc/bind-esv` (BIND 9.20 ESV) |
+| RHEL / Rocky / Alma 9 | ISC's official COPR `isc/bind-esv` (BIND 9.20 ESV, needs EPEL for jemalloc) |
+| Debian 12 / 13 | Debian's own `bind9` (built with dnstap) |
+
+ISC is the maintainer of BIND. The 9.20 ESV branch is supported until mid-2028. A server that
+already has the distro BIND is upgraded to ISC's build on the first run. Point
+`bind_isc_ppa` / `bind_isc_copr_baseurl` at an internal mirror if servers have no internet access.
+
+On RHEL, ISC's packages install as a software collection: config
+`/etc/opt/isc/scls/isc-bind/named.conf`, service `isc-bind-named`, binaries under
+`/opt/isc/isc-bind/root/`.
 
 ## Layout
 
@@ -171,5 +190,6 @@ Every pull request runs `.github/workflows/ci.yml`:
   lookup works and appears in the dnstap JSON log, then runs it again and requires
   `changed=0` (idempotence). Results are attached as annotations on the PR's Checks tab.
 
-Not covered by CI: RHEL/SELinux, and delivery to Splunk (not reachable from GitHub).
+Not covered by CI: RHEL (ISC COPR packages, SELinux), Debian, and delivery to Splunk
+(not reachable from GitHub).
 Test those on a lab VM before production.

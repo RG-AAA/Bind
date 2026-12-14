@@ -1,0 +1,64 @@
+---
+# ---- ISC repositories (BIND 9.20 ESV, built with dnstap) ----
+- name: Add ISC BIND PPA (Ubuntu)
+  ansible.builtin.apt_repository:
+    repo: "{{ bind_isc_ppa }}"
+    state: present
+    update_cache: true
+  when: bind_source == 'isc' and ansible_distribution == 'Ubuntu'
+
+- name: ISC packages on RHEL family
+  when: bind_source == 'isc' and ansible_os_family == 'RedHat'
+  block:
+    - name: Enable EPEL (ISC's BIND needs jemalloc from EPEL)
+      ansible.builtin.package:
+        name: epel-release
+        state: present
+      when: bind_isc_manage_epel | bool and ansible_distribution != 'RedHat'
+
+    - name: Enable EPEL on RHEL
+      ansible.builtin.dnf:
+        name: "{{ bind_epel_rpm_url }}"
+        state: present
+        disable_gpg_check: false
+      when: bind_isc_manage_epel | bool and ansible_distribution == 'RedHat'
+
+    - name: Add ISC BIND COPR repository
+      ansible.builtin.yum_repository:
+        name: isc-bind-esv
+        description: ISC BIND ESV (COPR)
+        baseurl: "{{ bind_isc_copr_baseurl }}"
+        gpgcheck: true
+        gpgkey: "{{ bind_isc_copr_gpgkey }}"
+
+# ---- Install ----
+- name: Install BIND and rsyslog
+  ansible.builtin.package:
+    name: "{{ bind_packages + ['rsyslog'] }}"
+    state: present
+
+- name: Check that this BIND build supports dnstap
+  ansible.builtin.command:
+    cmd: "{{ bind_named_bin }} -V"
+  register: bind_named_v
+  changed_when: false
+
+# A server that already had the distro BIND keeps it on "state: present";
+# upgrade it to ISC's build once if dnstap is missing.
+- name: Upgrade existing distro BIND to ISC's build
+  ansible.builtin.apt:
+    name: "{{ bind_packages }}"
+    state: latest   # noqa: package-latest
+    update_cache: true
+  when:
+    - bind_source == 'isc'
+    - ansible_os_family == 'Debian'
+    - "'dnstap' not in bind_named_v.stdout"
+  notify: Restart BIND
+
+- name: Re-check dnstap support
+  ansible.builtin.command:
+    cmd: "{{ bind_named_bin }} -V"
+  register: bind_named_v2
+  changed_when: false
+  failed_when: "'dnstap' not in bind_named_v2.stdout"

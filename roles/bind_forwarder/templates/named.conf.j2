@@ -9,14 +9,11 @@ acl trusted {
 
 options {
     directory           "{{ bind_working_dir }}";
-    dump-file           "/var/named/data/cache_dump.db";
-    statistics-file     "/var/named/data/named_stats.txt";
-    memstatistics-file  "/var/named/data/named_mem_stats.txt";
-    secroots-file       "/var/named/data/named.secroots";
-    recursing-file      "/var/named/data/named.recursing";
-    managed-keys-directory "/var/named/dynamic";
-    pid-file            "/run/named/named.pid";
-    session-keyfile     "/run/named/session.key";
+    dump-file           "data/cache_dump.db";
+    statistics-file     "data/named_stats.txt";
+    memstatistics-file  "data/named_mem_stats.txt";
+    secroots-file       "data/named.secroots";
+    recursing-file      "data/named.recursing";
 
 {% include '_options.j2' %}
 {% if '/etc/crypto-policies/back-ends/bind.config' in bind_existing_includes %}
@@ -27,10 +24,12 @@ options {
 
 {% include '_logging.j2' %}
 
+{% if bind_working_dir ~ '/named.ca' in bind_existing_includes %}
 zone "." IN {
     type hint;
     file "named.ca";
 };
+{% endif %}
 {% if '/etc/named.rfc1912.zones' in bind_existing_includes %}
 include "/etc/named.rfc1912.zones";
 {% endif %}

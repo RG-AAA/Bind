@@ -11,21 +11,25 @@
       this an open resolver. With dns_syslog_tls, dns_syslog_tls_ca_file is required.
     quiet: true
 
-- name: Load OS family variables
+- name: Choose BIND package source
+  ansible.builtin.set_fact:
+    bind_source: >-
+      {{ bind_package_source
+         if bind_package_source != 'auto'
+         else ('isc' if ansible_facts['distribution'] == 'Ubuntu' or ansible_facts['os_family'] == 'RedHat'
+               else 'distro') }}
+
+- name: Load OS family / package source variables
   ansible.builtin.include_vars:
-    file: "{{ ansible_os_family }}.yml"
+    file: "{{ lookup('ansible.builtin.first_found', bind_vars_files) }}"
+  vars:
+    bind_vars_files:
+      - "{{ role_path }}/vars/{{ ansible_facts['os_family'] }}-{{ bind_source }}.yml"
+      - "{{ role_path }}/vars/{{ ansible_facts['os_family'] }}.yml"
 
-- name: Install BIND and rsyslog
-  ansible.builtin.package:
-    name: "{{ bind_packages + ['rsyslog'] }}"
-    state: present
-
-- name: Check that this BIND build supports dnstap
-  ansible.builtin.command:
-    cmd: named -V
-  register: bind_named_v
-  changed_when: false
-  failed_when: "'dnstap' not in bind_named_v.stdout"
+- name: Install BIND (with dnstap) and rsyslog
+  ansible.builtin.include_tasks:
+    file: packages.yml
 
 - name: Set up the DNS log pipeline (Vector, rsyslog, SELinux/AppArmor)
   ansible.builtin.include_tasks:
@@ -38,6 +42,7 @@
     - /etc/crypto-policies/back-ends/bind.config
     - /etc/named.rfc1912.zones
     - /etc/named.root.key
+    - "{{ bind_working_dir }}/named.ca"
   register: bind_optional_includes
   when: ansible_os_family == 'RedHat'
 
@@ -49,7 +54,7 @@
     group: "{{ bind_conf_group }}"
     mode: "0640"
     backup: true
-    validate: /usr/sbin/named-checkconf %s
+    validate: "{{ bind_checkconf_bin }} %s"
   vars:
     bind_existing_includes: >-
       {{ (bind_optional_includes.results | default([]))
@@ -60,7 +65,7 @@
 
 - name: Validate the full BIND configuration
   ansible.builtin.command:
-    cmd: /usr/sbin/named-checkconf
+    cmd: "{{ bind_checkconf_bin }} {{ bind_conf_file if ansible_facts['os_family'] == 'RedHat' else '' }}"
   changed_when: false
 
 - name: Enable and start BIND

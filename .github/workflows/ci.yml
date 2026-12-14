@@ -9,6 +9,12 @@ name: CI
 permissions:
   contents: read
 
+defaults:
+  run:
+    # Explicit bash => -eo pipefail, so "ansible-playbook ... | tee" fails the
+    # step when the playbook fails (the implicit default shell does not).
+    shell: bash
+
 jobs:
   lint:
     runs-on: ubuntu-latest
