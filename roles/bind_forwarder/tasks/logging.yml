@@ -143,20 +143,47 @@
           to the CA file on the controller, or place it there first.
         quiet: true
 
+# The fragment can't be validated on its own (it relies on the main config's
+# workDirectory, and AppArmor stops rsyslogd reading Ansible's temp files), so
+# validate the whole config after writing it and roll back if it is invalid.
 - name: Deploy rsyslog forwarding to Splunk
-  ansible.builtin.template:
-    src: rsyslog-dns-splunk.conf.j2
-    dest: /etc/rsyslog.d/60-dns-splunk.conf
-    owner: root
-    group: root
-    mode: "0644"
-    validate: rsyslogd -N1 -f %s
-  notify: Restart rsyslog
+  block:
+    - name: Write rsyslog forwarding config
+      ansible.builtin.template:
+        src: rsyslog-dns-splunk.conf.j2
+        dest: /etc/rsyslog.d/60-dns-splunk.conf
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      register: dns_rsyslog_conf
+      notify: Restart rsyslog
 
-- name: Validate full rsyslog configuration
-  ansible.builtin.command:
-    cmd: rsyslogd -N1
-  changed_when: false
+    - name: Validate full rsyslog configuration
+      ansible.builtin.command:
+        cmd: rsyslogd -N1
+      changed_when: false
+
+  rescue:
+    - name: Restore previous rsyslog forwarding config
+      ansible.builtin.copy:
+        src: "{{ dns_rsyslog_conf.backup_file }}"
+        dest: /etc/rsyslog.d/60-dns-splunk.conf
+        remote_src: true
+        mode: "0644"
+      when: dns_rsyslog_conf.backup_file is defined
+
+    - name: Remove invalid rsyslog forwarding config
+      ansible.builtin.file:
+        path: /etc/rsyslog.d/60-dns-splunk.conf
+        state: absent
+      when: dns_rsyslog_conf.backup_file is not defined
+
+    - name: Stop on invalid rsyslog configuration
+      ansible.builtin.fail:
+        msg: >-
+          The generated rsyslog config was invalid and has been rolled back.
+          See the "Validate full rsyslog configuration" output above.
 
 - name: Enable and start rsyslog
   ansible.builtin.service:
