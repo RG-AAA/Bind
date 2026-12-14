@@ -1,0 +1,62 @@
+# {{ ansible_managed }}
+# Forward BIND DNS logs to {{ dns_syslog_target }}:{{ dns_syslog_port }} ({{ 'tcp+TLS' if dns_syslog_tls | bool else dns_syslog_protocol }})
+#   tag bind-dnstap  : JSON per transaction (client_ip, query, query_type, rcode, answers)
+#   tag named        : BIND operational / security / query-error messages
+{% if bind_querylog_forward | bool %}
+#   tag bind-querylog: BIND native text query log
+{% endif %}
+
+global(
+    maxMessageSize="{{ dns_syslog_max_message_size }}"
+{% if dns_syslog_tls | bool %}
+    defaultNetstreamDriverCAFile="{{ dns_syslog_tls_ca_file }}"
+{% endif %}
+)
+
+module(load="imfile" mode="inotify")
+
+# Disk-assisted queue: survives collector outages and rsyslog restarts
+ruleset(name="dns_splunk_fwd") {
+    action(type="omfwd"
+           name="dns_to_splunk"
+           target="{{ dns_syslog_target }}"
+           port="{{ dns_syslog_port }}"
+{% if dns_syslog_tls | bool %}
+           protocol="tcp"
+           StreamDriver="gtls"
+           StreamDriverMode="1"
+           StreamDriverAuthMode="{{ dns_syslog_tls_auth_mode }}"
+           StreamDriverPermittedPeers="{{ dns_syslog_tls_permitted_peer }}"
+{% else %}
+           protocol="{{ dns_syslog_protocol }}"
+{% endif %}
+           template="RSYSLOG_SyslogProtocol23Format"
+           queue.type="LinkedList"
+           queue.filename="dns_splunk_fwd"
+           queue.size="200000"
+           queue.maxDiskSpace="{{ dns_syslog_queue_max_disk }}"
+           queue.saveOnShutdown="on"
+           action.resumeRetryCount="-1"
+           action.resumeInterval="10")
+}
+
+input(type="imfile"
+      File="{{ dnstap_json_dir }}/dns-*.json"
+      Tag="bind-dnstap"
+      Facility="{{ dns_syslog_facility }}"
+      Severity="info"
+      ruleset="dns_splunk_fwd")
+
+{% if bind_querylog_forward | bool %}
+input(type="imfile"
+      File="{{ bind_log_dir }}/queries.log"
+      Tag="bind-querylog"
+      Facility="{{ dns_syslog_facility }}"
+      Severity="info"
+      ruleset="dns_splunk_fwd")
+
+{% endif %}
+# named's own syslog messages: keep local copy AND forward
+if $programname == "named" then {
+    call dns_splunk_fwd
+}

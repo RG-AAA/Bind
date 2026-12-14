@@ -1,0 +1,192 @@
+---
+# ---- Vector (decodes dnstap into JSON) ----
+- name: Add Vector APT repository
+  when: vector_manage_repo | bool and ansible_os_family == 'Debian'
+  block:
+    - name: Download Vector signing key
+      ansible.builtin.get_url:
+        url: "{{ vector_gpg_key_url }}"
+        dest: /usr/share/keyrings/vector.asc
+        mode: "0644"
+
+    - name: Add Vector APT source
+      ansible.builtin.apt_repository:
+        repo: "{{ vector_apt_repo }}"
+        filename: vector
+        state: present
+
+- name: Add Vector YUM repository
+  ansible.builtin.yum_repository:
+    name: vector
+    description: Vector
+    baseurl: "{{ vector_yum_baseurl }}"
+    gpgcheck: true
+    repo_gpgcheck: true
+    gpgkey: "{{ vector_gpg_key_url }}"
+  when: vector_manage_repo | bool and ansible_os_family == 'RedHat'
+
+- name: Install Vector
+  ansible.builtin.package:
+    name: vector
+    state: present
+
+- name: Let BIND reach the Vector socket (add BIND user to the vector group)
+  ansible.builtin.user:
+    name: "{{ bind_user }}"
+    groups: vector
+    append: true
+  notify: Restart BIND
+
+- name: Create dnstap socket dir now and on every boot, and expire old JSON logs
+  ansible.builtin.copy:
+    dest: /etc/tmpfiles.d/dnstap.conf
+    mode: "0644"
+    content: |
+      # Managed by Ansible (bind_forwarder role)
+      d {{ dnstap_socket_dir }} 0750 vector vector -
+      e {{ dnstap_json_dir }} - - - {{ dns_log_retention_days }}d
+
+- name: Apply tmpfiles config (idempotent)
+  ansible.builtin.command:
+    cmd: systemd-tmpfiles --create /etc/tmpfiles.d/dnstap.conf
+  changed_when: false
+
+- name: Create log directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ log_read_group }}"
+    mode: "0750"
+  loop:
+    - { path: "{{ dnstap_json_dir }}", owner: vector }
+    - { path: "{{ bind_log_dir }}", owner: "{{ bind_user }}" }
+
+# ---- Mandatory access control ----
+- name: SELinux (RHEL family)
+  ansible.builtin.include_tasks:
+    file: selinux.yml
+  when:
+    - ansible_os_family == 'RedHat'
+    - ansible_selinux.status | default('disabled') == 'enabled'
+
+- name: Check for the BIND AppArmor profile
+  ansible.builtin.stat:
+    path: /etc/apparmor.d/usr.sbin.named
+  register: bind_apparmor_profile
+
+- name: Allow BIND to use the dnstap socket and log dir under AppArmor
+  ansible.builtin.blockinfile:
+    path: /etc/apparmor.d/local/usr.sbin.named
+    create: true
+    mode: "0644"
+    marker: "# {mark} ANSIBLE MANAGED: dnstap + logging"
+    block: |
+      {{ dnstap_socket_dir }}/ r,
+      {{ dnstap_socket }} rw,
+      {{ bind_log_dir }}/ rw,
+      {{ bind_log_dir }}/** rw,
+  when: bind_apparmor_profile.stat.exists
+  notify: Reload BIND AppArmor profile
+
+- name: Deploy Vector configuration
+  ansible.builtin.template:
+    src: vector.yaml.j2
+    dest: /etc/vector/vector.yaml
+    owner: root
+    group: vector
+    mode: "0640"
+    backup: true
+    validate: vector validate --no-environment %s
+  notify: Restart Vector
+
+- name: Enable and start Vector
+  ansible.builtin.service:
+    name: vector
+    state: started
+    enabled: true
+
+# ---- rsyslog -> Splunk ----
+- name: TLS for syslog forwarding
+  when: dns_syslog_tls | bool
+  block:
+    - name: Install rsyslog TLS driver
+      ansible.builtin.package:
+        name: rsyslog-gnutls
+        state: present
+
+    - name: Create CA directory
+      ansible.builtin.file:
+        path: "{{ dns_syslog_tls_ca_file | dirname }}"
+        state: directory
+        mode: "0755"
+      when: dns_syslog_tls_ca_src | length > 0
+
+    - name: Copy collector CA certificate
+      ansible.builtin.copy:
+        src: "{{ dns_syslog_tls_ca_src }}"
+        dest: "{{ dns_syslog_tls_ca_file }}"
+        mode: "0644"
+      when: dns_syslog_tls_ca_src | length > 0
+      notify: Restart rsyslog
+
+    - name: Check collector CA certificate is present
+      ansible.builtin.stat:
+        path: "{{ dns_syslog_tls_ca_file }}"
+      register: dns_tls_ca
+
+    - name: Fail if the CA certificate is missing
+      ansible.builtin.assert:
+        that: dns_tls_ca.stat.exists
+        fail_msg: >-
+          {{ dns_syslog_tls_ca_file }} not found on the server. Set dns_syslog_tls_ca_src
+          to the CA file on the controller, or place it there first.
+        quiet: true
+
+# The fragment can't be validated on its own (it relies on the main config's
+# workDirectory, and AppArmor stops rsyslogd reading Ansible's temp files), so
+# validate the whole config after writing it and roll back if it is invalid.
+- name: Deploy rsyslog forwarding to Splunk
+  block:
+    - name: Write rsyslog forwarding config
+      ansible.builtin.template:
+        src: rsyslog-dns-splunk.conf.j2
+        dest: /etc/rsyslog.d/60-dns-splunk.conf
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      register: dns_rsyslog_conf
+      notify: Restart rsyslog
+
+    - name: Validate full rsyslog configuration
+      ansible.builtin.command:
+        cmd: rsyslogd -N1
+      changed_when: false
+
+  rescue:
+    - name: Restore previous rsyslog forwarding config
+      ansible.builtin.copy:
+        src: "{{ dns_rsyslog_conf.backup_file }}"
+        dest: /etc/rsyslog.d/60-dns-splunk.conf
+        remote_src: true
+        mode: "0644"
+      when: dns_rsyslog_conf.backup_file is defined
+
+    - name: Remove invalid rsyslog forwarding config
+      ansible.builtin.file:
+        path: /etc/rsyslog.d/60-dns-splunk.conf
+        state: absent
+      when: dns_rsyslog_conf.backup_file is not defined
+
+    - name: Stop on invalid rsyslog configuration
+      ansible.builtin.fail:
+        msg: >-
+          The generated rsyslog config was invalid and has been rolled back.
+          See the "Validate full rsyslog configuration" output above.
+
+- name: Enable and start rsyslog
+  ansible.builtin.service:
+    name: rsyslog
+    state: started
+    enabled: true

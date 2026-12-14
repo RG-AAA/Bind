@@ -1,0 +1,86 @@
+---
+# Set by site.yml from the prompt; list of forwarder IPs.
+bind_forwarders: []
+
+# Where BIND comes from. Response logging needs dnstap, which Ubuntu's and
+# RHEL's own BIND packages are built without.
+#   auto   = ISC packages on Ubuntu and RHEL family, distro packages on Debian
+#   isc    = ISC's official BIND 9.20 ESV packages (built with dnstap)
+#   distro = the OS's own packages (must be built with dnstap)
+bind_package_source: auto
+bind_isc_ppa: ppa:isc/bind-esv
+bind_isc_copr_baseurl: "https://download.copr.fedorainfracloud.org/results/isc/bind-esv/epel-$releasever-$basearch/"
+bind_isc_copr_gpgkey: https://download.copr.fedorainfracloud.org/results/isc/bind-esv/pubkey.gpg
+# ISC's RHEL build needs jemalloc from EPEL. Set false if EPEL is already set up.
+bind_isc_manage_epel: true
+bind_epel_rpm_url: https://dl.fedoraproject.org/pub/epel/epel-release-latest-{{ ansible_facts['distribution_major_version'] }}.noarch.rpm
+
+# REQUIRED: client networks allowed to query/recurse through this server.
+# No default on purpose: set it in inventory/group_vars/dns_servers.yml, e.g.
+#   bind_allowed_clients: [localhost, 10.0.0.0/8, 192.168.0.0/16]
+# "any" is refused (open resolver).
+bind_allowed_clients: []
+
+bind_listen_ipv4: [any]
+bind_listen_ipv6: [any]
+
+# auto | yes | no  -- set to "no" if your forwarders strip DNSSEC data.
+bind_dnssec_validation: auto
+
+# Open 53/udp+tcp in firewalld (RHEL family) or ufw (Debian family) if active.
+bind_manage_firewall: true
+
+# After deployment, resolve this name through the new server to prove it works.
+bind_verify: true
+bind_test_domain: example.com
+
+# ---------------------------------------------------------------------------
+# DNS logging
+# ---------------------------------------------------------------------------
+# Central syslog collector (Splunk). TCP with a disk-backed queue, so logs
+# are buffered locally (up to dns_syslog_queue_max_disk) if it is unreachable.
+dns_syslog_target: common.syslog.splunk.prod
+dns_syslog_protocol: tcp           # tcp | udp (ignored when TLS is on: always tcp)
+dns_syslog_port: "{{ 6514 if dns_syslog_tls | bool else 514 }}"
+
+# TLS to the collector (RFC 5425). DNS logs contain client IPs and every name
+# looked up, so encrypt them if the collector supports it.
+dns_syslog_tls: false
+# CA that signed the collector's certificate, as a path ON THE DNS SERVER.
+dns_syslog_tls_ca_file: /etc/pki/rsyslog/dns-syslog-ca.pem
+# Optional: path on the Ansible controller; copied to dns_syslog_tls_ca_file.
+dns_syslog_tls_ca_src: ""
+# x509/name = verify the certificate AND that it is issued to the peer name below.
+dns_syslog_tls_auth_mode: x509/name
+dns_syslog_tls_permitted_peer: "{{ dns_syslog_target }}"
+
+# rsyslog's default max message size is 8k; raise it so large DNS answers
+# are not truncated. Vector also caps answers per event (dns_max_answers).
+dns_syslog_max_message_size: 64k
+dns_max_answers: 20
+dns_syslog_queue_max_disk: 2g
+dns_syslog_facility: local6
+
+# Query + response logging via dnstap -> Vector -> JSON -> rsyslog -> Splunk.
+# One JSON event per response: client_ip, client_port, query, query_type,
+# rcode, answers, authority.
+# Message types BIND sends: "client response" (one event per answer, includes
+# the question) or "client" (queries AND responses, roughly double volume).
+bind_dnstap_types: client response
+dnstap_socket_dir: /run/dnstap
+dnstap_socket: "{{ dnstap_socket_dir }}/dnstap.sock"
+dnstap_json_dir: /var/log/dnstap
+dns_log_retention_days: 7          # local JSON files; Splunk keeps the long-term copy
+
+# BIND's native query log (text, no responses). Always written locally as a
+# fallback; set true to ALSO send it to Splunk (duplicates dnstap data -> more licence).
+bind_querylog_forward: false
+bind_querylog_size: 100m
+bind_querylog_versions: 10
+
+# Vector (dnstap decoder). Point these at an internal mirror if you have one,
+# or set vector_manage_repo: false if the repo is already configured.
+vector_manage_repo: true
+vector_gpg_key_url: https://install.datadoghq.com/vector/keys/vector-packages.asc
+vector_apt_repo: "deb [signed-by=/usr/share/keyrings/vector.asc] https://apt.vector.dev/ stable vector-0"
+vector_yum_baseurl: "https://yum.vector.dev/stable/vector-0/$basearch/"

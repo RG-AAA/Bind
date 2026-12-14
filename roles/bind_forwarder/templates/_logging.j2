@@ -1,0 +1,34 @@
+logging {
+    // Operational/security events -> local syslog (forwarded to Splunk by rsyslog)
+    channel bind_syslog {
+        syslog daemon;
+        severity info;
+        print-category yes;
+        print-severity yes;
+    };
+
+    // Text query log, local fallback for dnstap
+    channel bind_queries {
+        file "{{ bind_log_dir }}/queries.log" versions {{ bind_querylog_versions }} size {{ bind_querylog_size }};
+        severity info;
+        print-time yes;
+        print-category yes;
+        print-severity yes;
+    };
+
+    // Failed resolutions (SERVFAIL etc.) with the reason
+    channel bind_query_errors {
+        file "{{ bind_log_dir }}/query-errors.log" versions 5 size 50m;
+        severity info;
+        print-time yes;
+        print-category yes;
+        print-severity yes;
+    };
+
+    category default      { bind_syslog; };
+    category security     { bind_syslog; };
+    category queries      { bind_queries; };
+    category query-errors { bind_query_errors; bind_syslog; };
+    category dnstap       { bind_syslog; };
+    category lame-servers { null; };
+};

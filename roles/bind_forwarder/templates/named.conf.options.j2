@@ -1,0 +1,17 @@
+// {{ ansible_managed }}
+// Forward-only BIND configuration (Debian/Ubuntu)
+
+acl trusted {
+{% for c in bind_allowed_clients %}
+    {{ c }};
+{% endfor %}
+};
+
+options {
+    directory "{{ bind_working_dir }}";
+
+{% include '_options.j2' %}
+};
+
+{% include '_logging.j2' %}
+

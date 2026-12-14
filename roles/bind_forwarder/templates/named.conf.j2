@@ -1,0 +1,38 @@
+// {{ ansible_managed }}
+// Forward-only BIND configuration (RHEL/CentOS/Rocky/Alma/Fedora)
+
+acl trusted {
+{% for c in bind_allowed_clients %}
+    {{ c }};
+{% endfor %}
+};
+
+options {
+    directory           "{{ bind_working_dir }}";
+    dump-file           "data/cache_dump.db";
+    statistics-file     "data/named_stats.txt";
+    memstatistics-file  "data/named_mem_stats.txt";
+    secroots-file       "data/named.secroots";
+    recursing-file      "data/named.recursing";
+
+{% include '_options.j2' %}
+{% if '/etc/crypto-policies/back-ends/bind.config' in bind_existing_includes %}
+
+    include "/etc/crypto-policies/back-ends/bind.config";
+{% endif %}
+};
+
+{% include '_logging.j2' %}
+
+{% if bind_working_dir ~ '/named.ca' in bind_existing_includes %}
+zone "." IN {
+    type hint;
+    file "named.ca";
+};
+{% endif %}
+{% if '/etc/named.rfc1912.zones' in bind_existing_includes %}
+include "/etc/named.rfc1912.zones";
+{% endif %}
+{% if '/etc/named.root.key' in bind_existing_includes %}
+include "/etc/named.root.key";
+{% endif %}

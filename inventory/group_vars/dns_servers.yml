@@ -1,0 +1,11 @@
+---
+# REQUIRED: client networks allowed to query these DNS servers.
+# The playbook refuses to run until this is set. "any" is refused.
+bind_allowed_clients:
+  # - localhost
+  # - 10.0.0.0/8
+  # - 192.168.0.0/16
+
+# Uncomment to encrypt log forwarding (TCP 6514, RFC 5425):
+# dns_syslog_tls: true
+# dns_syslog_tls_ca_src: files/splunk-syslog-ca.pem   # CA file on the controller

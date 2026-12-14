@@ -1,0 +1,88 @@
+---
+- name: Check required settings
+  ansible.builtin.assert:
+    that:
+      - (bind_allowed_clients | default([], true)) | length > 0
+      - "'any' not in (bind_allowed_clients | default([], true))"
+      - not (dns_syslog_tls | bool) or dns_syslog_tls_ca_file | length > 0
+    fail_msg: >-
+      Set bind_allowed_clients (the client networks allowed to query this server)
+      in inventory/group_vars/dns_servers.yml. "any" is not allowed: it would make
+      this an open resolver. With dns_syslog_tls, dns_syslog_tls_ca_file is required.
+    quiet: true
+
+- name: Choose BIND package source
+  ansible.builtin.set_fact:
+    bind_source: >-
+      {{ bind_package_source
+         if bind_package_source != 'auto'
+         else ('isc' if ansible_facts['distribution'] == 'Ubuntu' or ansible_facts['os_family'] == 'RedHat'
+               else 'distro') }}
+
+- name: Load OS family / package source variables
+  ansible.builtin.include_vars:
+    file: "{{ lookup('ansible.builtin.first_found', bind_vars_files) }}"
+  vars:
+    bind_vars_files:
+      - "{{ role_path }}/vars/{{ ansible_facts['os_family'] }}-{{ bind_source }}.yml"
+      - "{{ role_path }}/vars/{{ ansible_facts['os_family'] }}.yml"
+
+- name: Install BIND (with dnstap) and rsyslog
+  ansible.builtin.include_tasks:
+    file: packages.yml
+
+- name: Set up the DNS log pipeline (Vector, rsyslog, SELinux/AppArmor)
+  ansible.builtin.include_tasks:
+    file: logging.yml
+
+- name: Check for optional RHEL include files
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /etc/crypto-policies/back-ends/bind.config
+    - /etc/named.rfc1912.zones
+    - /etc/named.root.key
+    - "{{ bind_working_dir }}/named.ca"
+  register: bind_optional_includes
+  when: ansible_os_family == 'RedHat'
+
+- name: Deploy forward-only BIND configuration
+  ansible.builtin.template:
+    src: "{{ bind_conf_template }}"
+    dest: "{{ bind_conf_file }}"
+    owner: "{{ bind_conf_owner }}"
+    group: "{{ bind_conf_group }}"
+    mode: "0640"
+    backup: true
+    validate: "{{ bind_checkconf_bin }} %s"
+  vars:
+    bind_existing_includes: >-
+      {{ (bind_optional_includes.results | default([]))
+         | selectattr('stat', 'defined')
+         | selectattr('stat.exists')
+         | map(attribute='item') | list }}
+  notify: Restart BIND
+
+- name: Validate the full BIND configuration
+  ansible.builtin.command:
+    cmd: "{{ bind_checkconf_bin }} {{ bind_conf_file if ansible_facts['os_family'] == 'RedHat' else '' }}"
+  changed_when: false
+
+- name: Enable and start BIND
+  ansible.builtin.service:
+    name: "{{ bind_service }}"
+    state: started
+    enabled: true
+
+- name: Open DNS in firewall
+  ansible.builtin.include_tasks:
+    file: firewall.yml
+  when: bind_manage_firewall | bool
+
+- name: Apply pending restarts before verification
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify the deployment
+  ansible.builtin.include_tasks:
+    file: verify.yml
+  when: bind_verify | bool
