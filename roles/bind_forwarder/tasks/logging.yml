@@ -42,7 +42,7 @@
     dest: /etc/tmpfiles.d/dnstap.conf
     mode: "0644"
     content: |
-      # {{ ansible_managed }}
+      # Managed by Ansible (bind_forwarder role)
       d {{ dnstap_socket_dir }} 0750 vector vector -
       e {{ dnstap_json_dir }} - - - {{ dns_log_retention_days }}d
 
