@@ -1,0 +1,27 @@
+    // ---- Forward-only resolver ----
+    recursion yes;
+    allow-query     { trusted; };
+    allow-recursion { trusted; };
+    allow-transfer  { none; };
+
+    forward only;
+    forwarders {
+{% for fwd in bind_forwarders %}
+        {{ fwd }};
+{% endfor %}
+    };
+
+    dnssec-validation {{ bind_dnssec_validation }};
+
+    listen-on    { {{ bind_listen_ipv4 | join('; ') }}; };
+    listen-on-v6 { {{ bind_listen_ipv6 | join('; ') }}; };
+
+    version "not disclosed";
+
+    // ---- Logging: query log + dnstap (client IP, query, response) ----
+    querylog yes;
+    dnstap { {{ bind_dnstap_types }}; };
+    dnstap-output unix "{{ dnstap_socket }}";
+    dnstap-identity hostname;
+    dnstap-version yes;
+

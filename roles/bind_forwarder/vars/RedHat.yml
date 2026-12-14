@@ -1,0 +1,11 @@
+---
+bind_packages: [bind, bind-utils]
+bind_conf_template: named.conf.j2
+bind_conf_file: /etc/named.conf
+bind_conf_owner: root
+bind_conf_group: named
+bind_user: named
+bind_working_dir: /var/named
+bind_log_dir: /var/log/named
+log_read_group: root
+bind_service: named

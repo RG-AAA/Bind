@@ -1,0 +1,46 @@
+# {{ ansible_managed }}
+# BIND dnstap -> one flat JSON event per DNS transaction -> daily file
+# (rsyslog tails the file and forwards it to {{ dns_syslog_target }}).
+data_dir: /var/lib/vector
+
+sources:
+  bind_dnstap:
+    type: dnstap
+    mode: unix
+    socket_path: {{ dnstap_socket }}
+    socket_file_mode: 504          # 0o770: vector group (which includes {{ bind_user }})
+    raw_data_only: false
+
+transforms:
+  dns_transactions:
+    type: remap
+    inputs: [bind_dnstap]
+    source: |
+      r = object(.responseData) ?? object(.requestData) ?? {}
+      qs = array(r.question) ?? []
+      q = object(qs[0]) ?? {}
+      . = {
+        "time": .timestamp,
+        "dns_server": .serverId,
+        "event": .messageType,
+        "client_ip": .sourceAddress,
+        "client_port": .sourcePort,
+        "transport": .socketProtocol,
+        "query": q.domainName,
+        "query_type": q.questionType,
+        "rcode": r.rcodeName,
+        "answers": r.answers,
+        "authority": r.authority,
+        "error": .error
+      }
+      . = compact(.)
+
+sinks:
+  dns_json_file:
+    type: file
+    inputs: [dns_transactions]
+    path: {{ dnstap_json_dir }}/dns-%Y-%m-%d.json
+    encoding:
+      codec: json
+    framing:
+      method: newline_delimited

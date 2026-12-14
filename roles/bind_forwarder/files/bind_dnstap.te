@@ -1,0 +1,14 @@
+# Lets BIND (named_t) send dnstap frames to Vector's unix socket.
+# Vector runs from systemd as unconfined_service_t; its socket lives under /run.
+module bind_dnstap 1.0;
+
+require {
+    type named_t;
+    type var_run_t;
+    type unconfined_service_t;
+    class sock_file { write getattr };
+    class unix_stream_socket connectto;
+}
+
+allow named_t var_run_t:sock_file { write getattr };
+allow named_t unconfined_service_t:unix_stream_socket connectto;

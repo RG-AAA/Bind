@@ -1,0 +1,33 @@
+---
+- name: Gather service facts
+  ansible.builtin.service_facts:
+
+- name: Firewalld (RHEL family)
+  when:
+    - "'firewalld.service' in ansible_facts.services"
+    - ansible_facts.services['firewalld.service'].state == 'running'
+  block:
+    - name: Check whether DNS is already allowed in firewalld
+      ansible.builtin.command: firewall-cmd --query-service=dns
+      register: bind_fw_query
+      changed_when: false
+      failed_when: false
+
+    - name: Allow DNS through firewalld
+      ansible.builtin.shell: firewall-cmd --permanent --add-service=dns && firewall-cmd --reload
+      when: bind_fw_query.rc != 0
+
+- name: Check ufw status
+  ansible.builtin.command: ufw status
+  register: bind_ufw_status
+  changed_when: false
+  failed_when: false
+  when: "'ufw.service' in ansible_facts.services"
+
+- name: Allow DNS through ufw
+  ansible.builtin.command: ufw allow 53
+  register: bind_ufw
+  changed_when: "'Skipping' not in bind_ufw.stdout"
+  when:
+    - bind_ufw_status.stdout is defined
+    - "'Status: active' in bind_ufw_status.stdout"

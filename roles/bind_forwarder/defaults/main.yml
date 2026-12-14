@@ -1,0 +1,58 @@
+---
+# Set by site.yml from the prompt; list of forwarder IPs.
+bind_forwarders: []
+
+# Clients allowed to query/recurse through this server.
+# "localnets" = every subnet this server has an interface on.
+# Enterprise: list your client subnets explicitly, e.g. 10.0.0.0/8.
+bind_allowed_clients:
+  - localhost
+  - localnets
+
+bind_listen_ipv4: [any]
+bind_listen_ipv6: [any]
+
+# auto | yes | no  -- set to "no" if your forwarders strip DNSSEC data.
+bind_dnssec_validation: auto
+
+# Open 53/udp+tcp in firewalld (RHEL family) or ufw (Debian family) if active.
+bind_manage_firewall: true
+
+# After deployment, resolve this name through the new server to prove it works.
+bind_verify: true
+bind_test_domain: example.com
+
+# ---------------------------------------------------------------------------
+# DNS logging
+# ---------------------------------------------------------------------------
+# Central syslog collector (Splunk). TCP with a disk-backed queue, so logs
+# are buffered locally (up to dns_syslog_queue_max_disk) if it is unreachable.
+dns_syslog_target: common.syslog.splunk.prod
+dns_syslog_port: 514
+dns_syslog_protocol: tcp
+dns_syslog_queue_max_disk: 2g
+dns_syslog_facility: local6
+
+# Query + response logging via dnstap -> Vector -> JSON -> rsyslog -> Splunk.
+# One JSON event per response: client_ip, client_port, query, query_type,
+# rcode, answers, authority.
+# Message types BIND sends: "client response" (one event per answer, includes
+# the question) or "client" (queries AND responses, roughly double volume).
+bind_dnstap_types: client response
+dnstap_socket_dir: /run/dnstap
+dnstap_socket: "{{ dnstap_socket_dir }}/dnstap.sock"
+dnstap_json_dir: /var/log/dnstap
+dns_log_retention_days: 7          # local JSON files; Splunk keeps the long-term copy
+
+# BIND's native query log (text, no responses). Always written locally as a
+# fallback; set true to ALSO send it to Splunk (duplicates dnstap data -> more licence).
+bind_querylog_forward: false
+bind_querylog_size: 100m
+bind_querylog_versions: 10
+
+# Vector (dnstap decoder). Point these at an internal mirror if you have one,
+# or set vector_manage_repo: false if the repo is already configured.
+vector_manage_repo: true
+vector_gpg_key_url: https://install.datadoghq.com/vector/keys/vector-packages.asc
+vector_apt_repo: "deb [signed-by=/usr/share/keyrings/vector.asc] https://apt.vector.dev/ stable vector-0"
+vector_yum_baseurl: "https://yum.vector.dev/stable/vector-0/$basearch/"

@@ -1,0 +1,44 @@
+---
+# Deploy BIND as a forward-only caching DNS resolver.
+#
+# Usage:
+#   ansible-playbook site.yml
+#     -> prompts for the DNS forwarders
+#   ansible-playbook site.yml -e "dns_forwarders=8.8.8.8,1.1.1.1"
+#     -> non-interactive (the prompt is skipped when the variable is given)
+
+- name: Deploy BIND (forward-only)
+  hosts: dns_servers
+  become: true
+
+  vars_prompt:
+    - name: dns_forwarders
+      prompt: "Enter the DNS forwarder IP addresses (comma or space separated, e.g. 8.8.8.8,1.1.1.1)"
+      private: false
+
+  pre_tasks:
+    - name: Parse the forwarder list
+      ansible.builtin.set_fact:
+        bind_forwarders: >-
+          {{ (dns_forwarders | replace(',', ' ')).split() | unique
+             if dns_forwarders is string
+             else dns_forwarders | list | unique }}
+
+    - name: Validate the forwarder list
+      ansible.builtin.assert:
+        that:
+          - bind_forwarders | length > 0
+          - bind_forwarders | reject('match', bind_ip_regex) | list | length == 0
+        fail_msg: >-
+          At least one forwarder is required and each must be a valid IPv4/IPv6 address.
+          Invalid entries: {{ bind_forwarders | reject('match', bind_ip_regex) | list }}
+        quiet: true
+      vars:
+        bind_ip_regex: '^((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)$|^[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*$'
+
+    - name: Show the forwarders that will be configured
+      ansible.builtin.debug:
+        msg: "Configuring forward-only BIND with forwarders: {{ bind_forwarders | join(', ') }}"
+
+  roles:
+    - bind_forwarder

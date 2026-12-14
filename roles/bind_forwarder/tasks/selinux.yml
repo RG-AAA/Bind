@@ -1,0 +1,41 @@
+---
+- name: Install SELinux tooling
+  ansible.builtin.package:
+    name: [policycoreutils-python-utils, checkpolicy]
+    state: present
+
+- name: Check SELinux label of the BIND log dir
+  ansible.builtin.command: matchpathcon {{ bind_log_dir }}
+  register: bind_log_ctx
+  changed_when: false
+
+- name: Label BIND log dir as named_log_t
+  ansible.builtin.command: semanage fcontext -a -t named_log_t '{{ bind_log_dir }}(/.*)?'
+  when: "'named_log_t' not in bind_log_ctx.stdout"
+
+- name: Restore SELinux labels on log dirs
+  ansible.builtin.command: restorecon -R {{ bind_log_dir }} {{ dnstap_json_dir }}
+  register: bind_restorecon
+  changed_when: bind_restorecon.stdout | length > 0
+
+- name: Copy SELinux policy allowing named to write to the Vector dnstap socket
+  ansible.builtin.copy:
+    src: bind_dnstap.te
+    dest: /etc/selinux/bind_dnstap.te
+    mode: "0644"
+  register: bind_te
+
+- name: Check whether the policy module is loaded
+  ansible.builtin.shell: semodule -l | grep -qw bind_dnstap
+  register: bind_semodule
+  changed_when: false
+  failed_when: false
+
+- name: Compile and load SELinux policy module
+  ansible.builtin.shell: |
+    set -e
+    cd /etc/selinux
+    checkmodule -M -m -o bind_dnstap.mod bind_dnstap.te
+    semodule_package -o bind_dnstap.pp -m bind_dnstap.mod
+    semodule -i bind_dnstap.pp
+  when: bind_te is changed or bind_semodule.rc != 0
