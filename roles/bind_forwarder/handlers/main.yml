@@ -1,7 +1,9 @@
 ---
 # Order matters: handlers run in the order defined here.
 - name: Reload BIND AppArmor profile
-  ansible.builtin.command: apparmor_parser -r /etc/apparmor.d/usr.sbin.named
+  ansible.builtin.command:
+    cmd: apparmor_parser -r /etc/apparmor.d/usr.sbin.named
+  changed_when: true
 
 - name: Restart Vector
   ansible.builtin.service:

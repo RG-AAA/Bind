@@ -19,6 +19,12 @@ transforms:
       r = object(.responseData) ?? object(.requestData) ?? {}
       qs = array(r.question) ?? []
       q = object(qs[0]) ?? {}
+      # Cap record lists so one event always fits in a syslog message
+      ans = array(r.answers) ?? []
+      auth = array(r.authority) ?? []
+      truncated = length(ans) > {{ dns_max_answers }} || length(auth) > 5
+      ans = slice(ans, 0, {{ dns_max_answers }}) ?? ans
+      auth = slice(auth, 0, 5) ?? auth
       . = {
         "time": .timestamp,
         "dns_server": .serverId,
@@ -29,11 +35,12 @@ transforms:
         "query": q.domainName,
         "query_type": q.questionType,
         "rcode": r.rcodeName,
-        "answers": r.answers,
-        "authority": r.authority,
+        "answers": ans,
+        "authority": auth,
         "error": .error
       }
       . = compact(.)
+      if truncated { .records_truncated = true }
 
 sinks:
   dns_json_file:

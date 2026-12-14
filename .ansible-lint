@@ -1,0 +1,8 @@
+---
+skip_list:
+  # The role deliberately uses short bind_/dns_/vector_ prefixes rather than
+  # bind_forwarder_ so the variable names read naturally in group_vars.
+  - var-naming[no-role-prefix]
+exclude_paths:
+  - .github/
+  - ci/

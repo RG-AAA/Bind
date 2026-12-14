@@ -1,6 +1,19 @@
 ---
+- name: Check required settings
+  ansible.builtin.assert:
+    that:
+      - (bind_allowed_clients | default([], true)) | length > 0
+      - "'any' not in (bind_allowed_clients | default([], true))"
+      - not (dns_syslog_tls | bool) or dns_syslog_tls_ca_file | length > 0
+    fail_msg: >-
+      Set bind_allowed_clients (the client networks allowed to query this server)
+      in inventory/group_vars/dns_servers.yml. "any" is not allowed: it would make
+      this an open resolver. With dns_syslog_tls, dns_syslog_tls_ca_file is required.
+    quiet: true
+
 - name: Load OS family variables
-  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+  ansible.builtin.include_vars:
+    file: "{{ ansible_os_family }}.yml"
 
 - name: Install BIND and rsyslog
   ansible.builtin.package:
@@ -8,13 +21,15 @@
     state: present
 
 - name: Check that this BIND build supports dnstap
-  ansible.builtin.command: named -V
+  ansible.builtin.command:
+    cmd: named -V
   register: bind_named_v
   changed_when: false
   failed_when: "'dnstap' not in bind_named_v.stdout"
 
 - name: Set up the DNS log pipeline (Vector, rsyslog, SELinux/AppArmor)
-  ansible.builtin.include_tasks: logging.yml
+  ansible.builtin.include_tasks:
+    file: logging.yml
 
 - name: Check for optional RHEL include files
   ansible.builtin.stat:
@@ -44,7 +59,8 @@
   notify: Restart BIND
 
 - name: Validate the full BIND configuration
-  ansible.builtin.command: /usr/sbin/named-checkconf
+  ansible.builtin.command:
+    cmd: /usr/sbin/named-checkconf
   changed_when: false
 
 - name: Enable and start BIND
@@ -54,12 +70,14 @@
     enabled: true
 
 - name: Open DNS in firewall
-  ansible.builtin.include_tasks: firewall.yml
+  ansible.builtin.include_tasks:
+    file: firewall.yml
   when: bind_manage_firewall | bool
 
 - name: Apply pending restarts before verification
   ansible.builtin.meta: flush_handlers
 
 - name: Verify the deployment
-  ansible.builtin.include_tasks: verify.yml
+  ansible.builtin.include_tasks:
+    file: verify.yml
   when: bind_verify | bool

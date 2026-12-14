@@ -11,6 +11,8 @@ Supported: Debian / Ubuntu and RHEL / CentOS Stream / Rocky / Alma / Fedora.
 ```
 site.yml                         # entry playbook (prompts for forwarders)
 inventory/hosts.ini              # put your target host(s) under [dns_servers]
+inventory/group_vars/dns_servers.yml  # REQUIRED settings: allowed client networks, TLS
+.github/workflows/ci.yml         # ansible-lint + real deploy test on Ubuntu 22.04/24.04
 roles/bind_forwarder/
   defaults/main.yml              # tunables (clients, DNSSEC, logging, Splunk target, ...)
   vars/{Debian,RedHat}.yml       # per-distro packages, paths, users, service name
@@ -30,7 +32,17 @@ roles/bind_forwarder/
    [dns_servers]
    dns1 ansible_host=192.168.1.10 ansible_user=admin
    ```
-2. Run the playbook. You will be asked for the forwarders:
+   SSH host key checking is on: connect once with `ssh` (or add the key to
+   `known_hosts`) before the first run.
+2. Set the client networks allowed to use the server in
+   `inventory/group_vars/dns_servers.yml` (required; the playbook stops if it is empty,
+   and refuses `any`):
+   ```yaml
+   bind_allowed_clients:
+     - localhost
+     - 10.0.0.0/8
+   ```
+3. Run the playbook. You will be asked for the forwarders:
    ```
    $ ansible-playbook site.yml -K
    Enter the DNS forwarder IP addresses (comma or space separated, e.g. 8.8.8.8,1.1.1.1): 8.8.8.8, 1.1.1.1
@@ -98,11 +110,23 @@ What gets sent to Splunk:
 | `named` | BIND operational, security and query-error messages |
 | `bind-querylog` | BIND's native text query log. **Off by default** (`bind_querylog_forward`) because it duplicates dnstap |
 
+Encryption: by default logs go over plain TCP 514. To use TLS (TCP 6514, RFC 5425), set
+in `group_vars`:
+```yaml
+dns_syslog_tls: true
+dns_syslog_tls_ca_src: files/splunk-syslog-ca.pem   # CA that signed the collector's cert
+```
+The collector's certificate must be issued to `common.syslog.splunk.prod`
+(`dns_syslog_tls_permitted_peer`), since rsyslog verifies the name.
+
 Reliability:
 - rsyslog uses a **disk-assisted queue** (`dns_syslog_queue_max_disk`, default 2 GB): if the
   collector is down, logs are held locally and sent when it is back; the queue survives restarts.
 - Local copies are kept: JSON in `/var/log/dnstap/` (`dns_log_retention_days`, default 7) and
   BIND's text query log and query errors in `/var/log/named/` (size-rotated by BIND).
+- Events are capped at `dns_max_answers` (20) answer records and rsyslog's message size is
+  raised to 64k, so large responses are not silently truncated; capped events carry
+  `"records_truncated": true`.
 - If Vector stops, BIND keeps answering queries. dnstap is best-effort, so frames are dropped
   until Vector reconnects, and the native query log still records the queries.
 
@@ -123,15 +147,29 @@ Prerequisites / notes:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `bind_allowed_clients` | `[localhost, localnets]` | Who may query the server. Add subnets, e.g. `10.0.0.0/8`. |
+| `bind_allowed_clients` | *(required)* | Who may query the server, e.g. `[localhost, 10.0.0.0/8]`. `any` is refused. |
 | `bind_dnssec_validation` | `auto` | Set `no` if your forwarders strip DNSSEC records. |
 | `bind_listen_ipv4` / `bind_listen_ipv6` | `[any]` | Listen addresses. |
 | `bind_manage_firewall` | `true` | Open port 53 in firewalld/ufw. |
 | `bind_verify` / `bind_test_domain` | `true` / `example.com` | Post-deploy test query (also checks it was logged). |
 | `dns_syslog_target` | `common.syslog.splunk.prod` | Splunk syslog collector. |
-| `dns_syslog_port` / `dns_syslog_protocol` | `514` / `tcp` | Collector port and protocol. |
+| `dns_syslog_port` / `dns_syslog_protocol` | `514` (`6514` with TLS) / `tcp` | Collector port and protocol. |
+| `dns_syslog_tls` | `false` | Encrypt forwarding with TLS. |
+| `dns_syslog_tls_ca_file` / `dns_syslog_tls_ca_src` | `/etc/pki/rsyslog/dns-syslog-ca.pem` / `""` | CA path on the server / file on the controller to copy there. |
+| `dns_max_answers` | `20` | Max answer records per logged event. |
 | `dns_syslog_queue_max_disk` | `2g` | Max disk buffer while the collector is unreachable. |
 | `dns_syslog_facility` | `local6` | Facility for the dnstap / querylog events. |
 | `bind_dnstap_types` | `client response` | `client` = queries **and** responses (about 2x volume). |
 | `bind_querylog_forward` | `false` | Also send BIND's native text query log to Splunk. |
 | `dns_log_retention_days` | `7` | Local retention of the JSON logs. |
+
+## CI
+
+Every pull request runs `.github/workflows/ci.yml`:
+- **lint**: `ansible-playbook --syntax-check` and `ansible-lint`.
+- **deploy-test**: runs the real playbook on fresh Ubuntu 22.04 and 24.04 runners, checks a
+  lookup works and appears in the dnstap JSON log, then runs it again and requires
+  `changed=0` (idempotence). Results are attached as annotations on the PR's Checks tab.
+
+Not covered by CI: RHEL/SELinux, and delivery to Splunk (not reachable from GitHub).
+Test those on a lab VM before production.

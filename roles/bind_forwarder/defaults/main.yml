@@ -2,12 +2,11 @@
 # Set by site.yml from the prompt; list of forwarder IPs.
 bind_forwarders: []
 
-# Clients allowed to query/recurse through this server.
-# "localnets" = every subnet this server has an interface on.
-# Enterprise: list your client subnets explicitly, e.g. 10.0.0.0/8.
-bind_allowed_clients:
-  - localhost
-  - localnets
+# REQUIRED: client networks allowed to query/recurse through this server.
+# No default on purpose: set it in inventory/group_vars/dns_servers.yml, e.g.
+#   bind_allowed_clients: [localhost, 10.0.0.0/8, 192.168.0.0/16]
+# "any" is refused (open resolver).
+bind_allowed_clients: []
 
 bind_listen_ipv4: [any]
 bind_listen_ipv6: [any]
@@ -28,8 +27,24 @@ bind_test_domain: example.com
 # Central syslog collector (Splunk). TCP with a disk-backed queue, so logs
 # are buffered locally (up to dns_syslog_queue_max_disk) if it is unreachable.
 dns_syslog_target: common.syslog.splunk.prod
-dns_syslog_port: 514
-dns_syslog_protocol: tcp
+dns_syslog_protocol: tcp           # tcp | udp (ignored when TLS is on: always tcp)
+dns_syslog_port: "{{ 6514 if dns_syslog_tls | bool else 514 }}"
+
+# TLS to the collector (RFC 5425). DNS logs contain client IPs and every name
+# looked up, so encrypt them if the collector supports it.
+dns_syslog_tls: false
+# CA that signed the collector's certificate, as a path ON THE DNS SERVER.
+dns_syslog_tls_ca_file: /etc/pki/rsyslog/dns-syslog-ca.pem
+# Optional: path on the Ansible controller; copied to dns_syslog_tls_ca_file.
+dns_syslog_tls_ca_src: ""
+# x509/name = verify the certificate AND that it is issued to the peer name below.
+dns_syslog_tls_auth_mode: x509/name
+dns_syslog_tls_permitted_peer: "{{ dns_syslog_target }}"
+
+# rsyslog's default max message size is 8k; raise it so large DNS answers
+# are not truncated. Vector also caps answers per event (dns_max_answers).
+dns_syslog_max_message_size: 64k
+dns_max_answers: 20
 dns_syslog_queue_max_disk: 2g
 dns_syslog_facility: local6
 

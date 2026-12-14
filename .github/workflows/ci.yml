@@ -1,0 +1,79 @@
+---
+name: CI
+
+"on":
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ansible-core ansible-lint
+      - name: Syntax check
+        run: ansible-playbook site.yml --syntax-check -i ci/inventory.ini
+      - name: ansible-lint
+        run: ansible-lint
+
+  deploy-test:
+    # Runs the real playbook on a fresh Ubuntu runner (systemd + AppArmor):
+    # installs BIND/Vector/rsyslog, resolves through the forwarders and checks
+    # the query + response reached the dnstap JSON log. Splunk is not
+    # reachable from GitHub, so logs just queue on disk there.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    env:
+      EXTRA_VARS: >-
+        {"dns_forwarders": "1.1.1.1,8.8.8.8",
+         "bind_allowed_clients": ["localhost", "localnets"]}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ansible-core
+
+      - name: Deploy
+        run: ansible-playbook site.yml -i ci/inventory.ini -e "$EXTRA_VARS" 2>&1 | tee deploy.log
+
+      - name: Second run must change nothing (idempotence)
+        run: |
+          ansible-playbook site.yml -i ci/inventory.ini -e "$EXTRA_VARS" 2>&1 | tee idempotence.log
+          grep -qE 'changed=0 .*failed=0' idempotence.log
+
+      - name: Collect evidence
+        if: always()
+        run: |
+          {
+            echo "== named -V | dnstap"; named -V 2>&1 | grep -o -- '--enable-dnstap' || true
+            echo "== services"; systemctl is-active named vector rsyslog || true
+            echo "== dig"; dig +short @127.0.0.1 example.org A || true
+            echo "== dnstap JSON (last 3)"; sudo tail -n 3 /var/log/dnstap/dns-*.json || true
+            echo "== named log (last 10)"; sudo journalctl -u named --no-pager -n 10 || true
+            echo "== vector log (last 10)"; sudo journalctl -u vector --no-pager -n 10 || true
+            echo "== AppArmor denials"; sudo journalctl -k --no-pager | grep -i 'apparmor="DENIED"' | tail -n 5 || true
+            echo "== rsyslog queue"; sudo ls -la /var/spool/rsyslog /var/lib/rsyslog 2>/dev/null || true
+          } > evidence.log 2>&1
+          cat evidence.log
+
+      - name: Annotate results
+        if: always()
+        run: |
+          bash ci/annotate.sh notice "evidence ${{ matrix.os }}" evidence.log 80
+          if [ "${{ job.status }}" != "success" ]; then
+            for f in idempotence.log deploy.log; do
+              [ -f "$f" ] && bash ci/annotate.sh error "$f ${{ matrix.os }}" "$f" 60
+            done
+          fi
+          true

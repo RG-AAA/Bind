@@ -1,37 +1,47 @@
 ---
 - name: Resolve a test name through the forwarders
-  ansible.builtin.command: >-
-    dig +short +time=3 +tries=2 @127.0.0.1 {{ bind_test_domain }} A
+  ansible.builtin.command:
+    cmd: dig +short +time=3 +tries=2 @127.0.0.1 {{ bind_test_domain }} A
   register: bind_dig
   changed_when: false
   retries: 3
   delay: 3
   until: bind_dig.rc == 0 and bind_dig.stdout | trim | length > 0
 
+- name: Find dnstap JSON logs
+  ansible.builtin.find:
+    paths: "{{ dnstap_json_dir }}"
+    patterns: "dns-*.json"
+  register: bind_dnstap_files
+  retries: 5
+  delay: 3
+  until: bind_dnstap_files.matched > 0
+
 - name: Check the query and response reached the dnstap JSON log
-  ansible.builtin.shell: grep -h '"query":"{{ bind_test_domain }}.' {{ dnstap_json_dir }}/dns-*.json | tail -1
+  ansible.builtin.command:
+    argv: "{{ ['grep', '-h', '\"query\":\"' ~ bind_test_domain ~ '.'] + (bind_dnstap_files.files | map(attribute='path') | list) }}"
   register: bind_dnstap_line
   changed_when: false
   retries: 5
   delay: 3
-  until: bind_dnstap_line.stdout | length > 0
+  until: bind_dnstap_line.rc == 0
 
-- name: Check TCP reachability of the Splunk syslog collector
+- name: Check reachability of the Splunk syslog collector
   ansible.builtin.wait_for:
     host: "{{ dns_syslog_target }}"
-    port: "{{ dns_syslog_port }}"
+    port: "{{ dns_syslog_port | int }}"
     timeout: 5
   register: bind_splunk_reach
-  ignore_errors: true
-  when: dns_syslog_protocol == 'tcp'
+  failed_when: false
+  when: dns_syslog_protocol == 'tcp' or dns_syslog_tls | bool
 
 - name: Report verification result
   ansible.builtin.debug:
     msg:
       - "{{ bind_test_domain }} resolved to: {{ bind_dig.stdout_lines | join(', ') }}"
-      - "dnstap log sample: {{ bind_dnstap_line.stdout }}"
+      - "dnstap log sample: {{ bind_dnstap_line.stdout_lines | last }}"
       - >-
         {{ 'Splunk collector ' ~ dns_syslog_target ~ ':' ~ dns_syslog_port ~ ' reachable.'
-           if bind_splunk_reach is succeeded
+           if (bind_splunk_reach.state | default('')) == 'started'
            else 'WARNING: cannot reach ' ~ dns_syslog_target ~ ':' ~ dns_syslog_port
                 ~ ' - logs are queued on disk (max ' ~ dns_syslog_queue_max_disk ~ ') until it is.' }}
